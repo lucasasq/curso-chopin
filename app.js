@@ -18,6 +18,14 @@
   const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const agoraS = () => performance.now() / 1000;
   const rotuloNota = n => (n.m % 12 === 0 && n.n === 'Dó') ? 'Dó' + (Math.floor(n.m / 12) - 1) : n.n;
+  const rgbaHex = (hex, a) => {
+    let h = String(hex).trim().replace('#', '');
+    if (h.length === 3) h = h.split('').map(c => c + c).join('');
+    const n = parseInt(h.slice(0, 6), 16);
+    return Number.isNaN(n) ? `rgba(255,255,255,${a})` : `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+  };
+  const ELOGIOS = ['Boa!', 'Muito bem!', 'Isso aí!', 'Perfeito!', 'Mandou bem!'];
+  const VERDE_PALCO = '#4CC38A'; // o palco das notas é escuro nos dois temas
   const DINAMICAS = [[0.3, 'pp', 'bem suave'], [0.45, 'p', 'suave'], [0.6, 'mp', 'meio suave'], [0.72, 'mf', 'meio forte'], [0.88, 'f', 'forte'], [1.01, 'ff', 'bem forte']];
   const dinamicaDe = v => DINAMICAS.find(d => v < d[0]) || DINAMICAS[DINAMICAS.length - 1];
   const temDinamica = aula => (aula.metricas || []).includes('dinamica');
@@ -1074,6 +1082,7 @@
       this.errosLista = [];
       this.idx = 0;
       this.abertos = new Map();
+      this.acertosSeguidos = 0; this.elogio = null;
       this.terminou = false;
       this.parcial = false;
     }
@@ -1255,11 +1264,16 @@
           this.recs.push(rec); this.abertos.set(m, rec);
           if (temDinamica(this.aula)) this.avaliarForca(n, v);
           this.flash.set(m, { ate: performance.now() + 350, cor: css('--ok') });
-          if (!ev.pendentes.size) { ev.ok = true; this.avaliarTempo(ev, this.eventos[this.idx - 1]); this.idx++; this.atualizarStatus(); }
+          if (!ev.pendentes.size) {
+            ev.ok = true; this.avaliarTempo(ev, this.eventos[this.idx - 1]); this.idx++;
+            if (ev.erros === 0 && ++this.acertosSeguidos % 10 === 0) this.elogio = { texto: ELOGIOS[(this.acertosSeguidos / 10 - 1) % ELOGIOS.length], n: this.acertosSeguidos, desde: performance.now() };
+            this.atualizarStatus();
+          }
         } else if (ev.feitos.has(m)) {
           /* repetiu nota do mesmo acorde: ignora */
         } else {
           ev.erros++;
+          this.acertosSeguidos = 0;
           const esperadas = ev.notas.filter(x => ev.pendentes.has(x.m));
           this.errosLista.push({ esperado: esperadas.map(x => x.n).join(' + '), tocou: NOMES[m % 12] });
           this.flash.set(m, { ate: performance.now() + 450, cor: css('--bad') });
@@ -1427,63 +1441,85 @@
         ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
         ctx.globalAlpha = 1;
       }
-      // notas caindo
+      // notas caindo: pílulas com o nome da nota em cima e o dedo num círculo branco embaixo
       const marcas = new Map();
       const evAtual = this.modo === 'praticar' ? this.eventos[this.idx] : null;
-      const feitas = new Set();
-      if (this.modo === 'praticar') this.eventos.slice(0, this.idx).forEach(e => e.notas.forEach(n => feitas.add(n)));
+      const certas = new Set(), comErro = new Set();
+      if (this.modo === 'praticar') this.eventos.slice(0, this.idx).forEach(e => e.notas.forEach(n => (e.erros ? comErro : certas).add(n)));
+      const din = temDinamica(this.aula);
+      const fMono = css('--font-mono'), fCorpo = css('--font-body');
+      const caixa = (x, y, w2, h2, r) => { ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, w2, h2, Math.max(0, r)); else ctx.rect(x, y, w2, h2); };
+      const brilhos = [];
       for (const n of this.aula.notas) {
         const yb = ky - (n.t - b0) * ppb, yt = yb - n.d * ppb;
         if (yb < 0 || yt > ky) continue;
         const p = geo.pos.get(n.m); if (!p) continue;
         const fora = this.maos !== 'todas' && n.h !== this.maos;
-        const cor = n.h === 'D' ? corD : corE;
-        const din = temDinamica(this.aula);
-        const pad = p.preta ? 1 : p.w * 0.1;
+        const corMao = n.h === 'D' ? corD : corE;
+        const acertou = certas.has(n), errou = comErro.has(n);
+        const cor = acertou ? VERDE_PALCO : corMao;
+        const pad = p.preta ? 1.5 : Math.max(2, p.w * 0.09);
         const x = p.x + pad, ww = p.w - pad * 2;
-        // o bloco nunca fica mais baixo que ALT_MIN: a letra da nota tem de caber dentro (as notas curtas se sobrepõem um pouco)
+        // o bloco nunca fica mais baixo que ALT_MIN: o nome da nota tem de caber dentro (as notas curtas se sobrepõem um pouco)
         const ALT_MIN = 22;
-        let topo = Math.max(yt, -4); const base = Math.min(yb, ky) - 1;
+        let topo = Math.max(yt, -12); const base = Math.min(yb, ky) - 2;
         if (base - topo < 1) continue;
-        if (base - topo < ALT_MIN && yt > -4) topo = base - ALT_MIN;
+        if (base - topo < ALT_MIN && yt > -12) topo = base - ALT_MIN;
+        const alt = base - topo, raio = Math.min(ww / 2, 10, alt / 2);
+        const esperada = !!(evAtual && evAtual.notas.includes(n) && evAtual.pendentes.has(n.m));
+        const soando = !fora && this.modo === 'ouvir' && this.batida >= n.t && this.batida < n.t + n.d;
         // força: bloco claro = forte, apagado = suave (nas aulas com dinâmica a diferença é maior)
-        const forca = din ? 0.3 + 0.7 * n.v : 0.55 + 0.45 * n.v;
-        ctx.globalAlpha = fora ? 0.18 : feitas.has(n) ? 0.3 : forca;
-        ctx.fillStyle = cor;
-        ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, topo, ww, base - topo, 5) : ctx.rect(x, topo, ww, base - topo); ctx.fill();
-        if (din && n.v >= 0.7 && !fora && !feitas.has(n)) { ctx.globalAlpha = 1; ctx.strokeStyle = cor; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.75, topo + 0.75, ww - 1.5, base - topo - 1.5); }
-        if (evAtual && evAtual.notas.includes(n) && evAtual.pendentes.has(n.m)) {
-          ctx.globalAlpha = 1; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
-          ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, topo, ww, base - topo, 5) : ctx.rect(x, topo, ww, base - topo); ctx.stroke();
+        const forca = din ? 0.3 + 0.7 * n.v : 0.72 + 0.28 * n.v;
+        ctx.globalAlpha = fora ? 0.16 : acertou ? 0.62 : errou ? 0.38 : forca;
+        if ((esperada || soando) && !fora) { ctx.shadowColor = rgbaHex(corMao, 0.9); ctx.shadowBlur = 18; }
+        ctx.fillStyle = cor; caixa(x, topo, ww, alt, raio); ctx.fill();
+        ctx.shadowBlur = 0;
+        if (alt > 14) { // cauda um pouco mais escura: a parte de baixo, que chega primeiro, fica mais viva
+          const g = ctx.createLinearGradient(0, topo, 0, topo + Math.min(alt, 90));
+          g.addColorStop(0, 'rgba(8,9,14,0.3)'); g.addColorStop(1, 'rgba(8,9,14,0)');
+          ctx.fillStyle = g; caixa(x, topo, ww, alt, raio); ctx.fill();
         }
-        // rótulos, por prioridade: 1) a letra da nota, grande; 2) o dedo; 3) a força (só quando sobra espaço)
-        ctx.globalAlpha = fora ? 0.3 : 1;
-        const alt = base - topo;
-        const letra = letras ? letras[n.m % 12] : (n.f ? '' : rotuloNota(n));
-        if (ww > 12 && alt >= 16) {
-          ctx.fillStyle = '#10121a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          const fontL = clamp(ww * 0.6, 11, 19), fontF = clamp(ww * 0.42, 9, 13);
-          if (alt < 40) {
-            // uma linha: letra grande e, se couber, o dedo menor ao lado
-            const fL = `800 ${fontL}px ${css('--font-mono')}`, fF = `700 ${fontF}px ${css('--font-mono')}`;
-            ctx.font = fL; const lw = letra ? ctx.measureText(letra).width : 0;
-            ctx.font = fF; const fw = n.f ? ctx.measureText(String(n.f)).width : 0;
-            const cabeDedo = n.f && (!letra || lw + 3 + fw <= ww - 4);
-            const tw = lw + (cabeDedo && letra ? 3 + fw : 0);
-            let cx = x + ww / 2 - tw / 2; ctx.textAlign = 'left'; const cy = topo + alt / 2 + 1;
-            if (letra) { ctx.font = fL; ctx.fillText(letra, cx, cy); cx += lw + 3; }
-            if (cabeDedo) { ctx.font = fF; ctx.fillText(String(n.f), letra ? cx : x + ww / 2 - fw / 2, cy); }
-            ctx.textAlign = 'center';
-          } else {
-            // duas linhas: letra em cima (grande), dedo embaixo; a força, pequena, só quando o bloco é alto
-            if (letra) { ctx.font = `800 ${fontL}px ${css('--font-mono')}`; ctx.fillText(letra, x + ww / 2, Math.max(topo, 0) + 13); }
-            if (n.f) { ctx.font = `700 ${clamp(ww * 0.5, 10, 15)}px ${css('--font-mono')}`; ctx.fillText(String(n.f), x + ww / 2, base - 11); }
-            if (din && alt > 64) { ctx.font = `italic 700 ${clamp(ww * 0.4, 10, 13)}px Georgia, serif`; ctx.globalAlpha = fora ? 0.3 : 0.75; ctx.fillText(dinamicaDe(n.v)[1], x + ww / 2, base - 30); }
+        ctx.globalAlpha = fora ? 0.2 : 0.9;
+        ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 1;
+        caixa(x + 0.5, topo + 0.5, ww - 1, alt - 1, raio - 0.5); ctx.stroke();
+        if (din && n.v >= 0.7 && !fora && !acertou && !errou) { ctx.globalAlpha = 1; ctx.strokeStyle = cor; ctx.lineWidth = 1.5; caixa(x - 1.5, topo - 1.5, ww + 3, alt + 3, raio + 1.5); ctx.stroke(); }
+        if (esperada) {
+          ctx.globalAlpha = 0.6 + 0.4 * Math.abs(Math.sin(performance.now() / 260));
+          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5;
+          caixa(x - 1, topo - 1, ww + 2, alt + 2, raio + 1); ctx.stroke();
+        }
+        // rótulos: o nome da nota (letra C D E, ou o nome em português) em cima e o dedo num círculo embaixo
+        if (!fora && ww > 9) {
+          ctx.globalAlpha = (acertou || errou) ? 0.78 : 1;
+          const nome = letras ? letras[n.m % 12] : (estado.prefs.nomes || !n.f ? rotuloNota(n) : '');
+          const cx = x + ww / 2;
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          let r = clamp(ww * 0.4, 6.5, 12);
+          const fonteNome = t => `800 ${t}px ${letras ? fMono : fCorpo}`;
+          let tamNome = clamp(ww * (letras ? 0.5 : 0.34), 9, letras ? 17 : 13);
+          if (nome) { ctx.font = fonteNome(tamNome); const lw = ctx.measureText(nome).width; if (lw > ww - 3) tamNome = Math.max(7, tamNome * (ww - 3) / lw); }
+          const cabeDois = n.f && nome && alt >= 2 * Math.max(6, Math.min(r, (alt - tamNome - 6) / 2)) + tamNome + 6;
+          if (cabeDois) r = Math.max(6, Math.min(r, (alt - tamNome - 6) / 2));
+          let topoLivre = base;
+          if (n.f && (cabeDois || !nome) && alt >= 2 * Math.min(r, 6.5) + 4) {
+            r = Math.min(r, (alt - 4) / 2);
+            const cy = base - r - 3;
+            ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = acertou ? '#1f7a4f' : '#11131b';
+            ctx.font = `700 ${Math.round(r * 1.25)}px ${fMono}`;
+            ctx.fillText(String(n.f), cx, cy + 0.5);
+            topoLivre = cy - r - 2;
           }
+          if (nome && tamNome >= 7) {
+            ctx.fillStyle = '#11131b'; ctx.font = fonteNome(tamNome);
+            const yNome = topoLivre === base ? topo + alt / 2 + 0.5 : topoLivre - tamNome / 2 - 1;
+            if (topoLivre === base || topoLivre - topo >= tamNome * 0.8) ctx.fillText(nome, cx, Math.max(yNome, tamNome / 2 + 1));
+          }
+          if (din && alt > 64) { ctx.font = `italic 700 ${clamp(ww * 0.4, 10, 13)}px Georgia, serif`; ctx.fillStyle = '#11131b'; ctx.globalAlpha = 0.75; ctx.fillText(dinamicaDe(n.v)[1], cx, topo + 14); }
         }
         ctx.globalAlpha = 1;
         // tecla acesa enquanto a nota soa (modo ouvir) ou nota esperada (praticar)
-        if (!fora && this.modo === 'ouvir' && this.batida >= n.t && this.batida < n.t + n.d) marcas.set(n.m, { cor, rotulo: n.f ? String(n.f) : rotuloNota(n), sub: n.f ? rotuloNota(n) : '', textoCor: '#10121a' });
+        if (soando) { marcas.set(n.m, { cor: corMao, rotulo: n.f ? String(n.f) : rotuloNota(n), sub: n.f ? rotuloNota(n) : '', textoCor: '#10121a' }); brilhos.push({ p, cor: corMao, forca: 1 }); }
       }
       if (evAtual) for (const n of evAtual.notas) if (evAtual.pendentes.has(n.m)) marcas.set(n.m, { cor: (n.h === 'D' ? corD : corE), contorno: '#ffffff', rotulo: n.f ? String(n.f) : rotuloNota(n), sub: n.f ? rotuloNota(n) : '', textoCor: '#10121a' });
       if (this.destaque && !this.tocando) for (const [m, d] of this.destaque) marcas.set(m, { cor: d.h === 'D' ? corD : corE, contorno: '#ffffff', rotulo: String(d.f), textoCor: '#10121a' });
@@ -1533,8 +1569,18 @@
         ctx.globalAlpha = 1; ctx.fillStyle = textoPalco;
         ctx.fillText(rot, 10, y - 5);
       }
-      // linha de toque
-      ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(0, ky - 3, w, 3);
+      // linha de toque: faixa de luz e brilho nas teclas que soam ou que você acertou
+      const faixaLuz = ctx.createLinearGradient(0, ky - 26, 0, ky);
+      faixaLuz.addColorStop(0, 'rgba(255,255,255,0)'); faixaLuz.addColorStop(1, 'rgba(255,255,255,0.08)');
+      ctx.fillStyle = faixaLuz; ctx.fillRect(0, ky - 26, w, 26);
+      ctx.fillStyle = 'rgba(255,255,255,0.32)'; ctx.fillRect(0, ky - 2, w, 2);
+      for (const [m, f] of this.flash) { const pp = geo.pos.get(m); if (pp && f.cor) brilhos.push({ p: pp, cor: f.cor, forca: clamp((f.ate - agora) / 350, 0, 1) }); }
+      for (const bl of brilhos) {
+        const cx = bl.p.x + bl.p.w / 2, rr = Math.max(18, bl.p.w * 1.2);
+        const g = ctx.createRadialGradient(cx, ky - 2, 0, cx, ky - 2, rr);
+        g.addColorStop(0, rgbaHex(bl.cor, 0.75 * bl.forca)); g.addColorStop(1, rgbaHex(bl.cor, 0));
+        ctx.fillStyle = g; ctx.fillRect(cx - rr, ky - 2 - rr, rr * 2, rr);
+      }
       // nas peças em bemóis (Mi bemol, Fá maior...), as teclas pretas recebem o nome em bemol, igual ao das notas que caem
       desenharTeclado(ctx, geo, this.lo, this.hi, ky, kh, marcas, { nomes: estado.prefs.nomes, tabela: bemois ? NOMES_BEMOL : NOMES });
       // contagem
@@ -1544,6 +1590,24 @@
         ctx.font = `500 ${Math.min(96, ky * 0.4)}px ${css('--font-display')}`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(String(this.compasso - falta + 1), w / 2, ky / 2);
+      }
+      // elogio no meio das notas a cada 10 notas seguidas sem errar
+      if (this.modo === 'praticar' && this.elogio) {
+        const idade = agora - this.elogio.desde;
+        if (idade > 1400) this.elogio = null;
+        else {
+          const alfa = idade < 180 ? idade / 180 : idade > 1000 ? 1 - (idade - 1000) / 400 : 1;
+          const sobe = 18 * Math.min(1, idade / 1400), tam = Math.round(Math.min(46, ky * 0.15));
+          ctx.globalAlpha = clamp(alfa, 0, 1); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.font = `500 ${tam}px ${css('--font-display')}`;
+          const larg = Math.max(ctx.measureText(this.elogio.texto).width, 150) + 44, cy0 = ky * 0.34 - sobe;
+          ctx.fillStyle = 'rgba(10,11,16,0.72)'; caixa(w / 2 - larg / 2, cy0 - tam * 0.75, larg, tam * 1.95, 18); ctx.fill();
+          ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 12; ctx.fillStyle = '#ffffff';
+          ctx.fillText(this.elogio.texto, w / 2, ky * 0.34 - sobe);
+          ctx.shadowBlur = 0; ctx.font = `600 13px ${css('--font-mono')}`; ctx.fillStyle = '#7FD8A4';
+          ctx.fillText(`${this.elogio.n} notas sem errar`, w / 2, ky * 0.34 - sobe + tam * 0.85);
+          ctx.globalAlpha = 1;
+        }
       }
       if (this.flash.size && !this.tocando && !this._rf) { this._rf = true; requestAnimationFrame(() => { this._rf = false; this.desenhar(); }); }
     }
