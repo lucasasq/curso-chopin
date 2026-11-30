@@ -1461,7 +1461,7 @@
         const pad = p.preta ? 1.5 : Math.max(2, p.w * 0.09);
         const x = p.x + pad, ww = p.w - pad * 2;
         // o bloco nunca fica mais baixo que ALT_MIN: o nome da nota tem de caber dentro (as notas curtas se sobrepõem um pouco)
-        const ALT_MIN = 22;
+        const ALT_MIN = 30; // nome em cima e dedo embaixo, mesmo na nota mais curta
         let topo = Math.max(yt, -12); const base = Math.min(yb, ky) - 2;
         if (base - topo < 1) continue;
         if (base - topo < ALT_MIN && yt > -12) topo = base - ALT_MIN;
@@ -1498,22 +1498,30 @@
           const fonteNome = t => `800 ${t}px ${letras ? fMono : fCorpo}`;
           let tamNome = clamp(ww * (letras ? 0.5 : 0.34), 9, letras ? 17 : 13);
           if (nome) { ctx.font = fonteNome(tamNome); const lw = ctx.measureText(nome).width; if (lw > ww - 3) tamNome = Math.max(7, tamNome * (ww - 3) / lw); }
-          const cabeDois = n.f && nome && alt >= 2 * Math.max(6, Math.min(r, (alt - tamNome - 6) / 2)) + tamNome + 6;
-          if (cabeDois) r = Math.max(6, Math.min(r, (alt - tamNome - 6) / 2));
-          let topoLivre = base;
-          if (n.f && (cabeDois || !nome) && alt >= 2 * Math.min(r, 6.5) + 4) {
-            r = Math.min(r, (alt - 4) / 2);
-            const cy = base - r - 3;
-            ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
-            ctx.fillStyle = acertou ? '#1f7a4f' : '#11131b';
-            ctx.font = `700 ${Math.round(r * 1.25)}px ${fMono}`;
-            ctx.fillText(String(n.f), cx, cy + 0.5);
-            topoLivre = cy - r - 2;
-          }
-          if (nome && tamNome >= 7) {
-            ctx.fillStyle = '#11131b'; ctx.font = fonteNome(tamNome);
-            const yNome = topoLivre === base ? topo + alt / 2 + 0.5 : topoLivre - tamNome / 2 - 1;
-            if (topoLivre === base || topoLivre - topo >= tamNome * 0.8) ctx.fillText(nome, cx, Math.max(yNome, tamNome / 2 + 1));
+          // o dedo aparece sempre: embaixo do nome quando a pílula é alta, ao lado quando é baixa e larga, e menor quando é baixa e estreita
+          const circulo = (cx2, cy2, rr) => {
+            ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(cx2, cy2, rr, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = acertou ? '#1f7a4f' : '#11131b'; ctx.font = `700 ${Math.round(rr * 1.25)}px ${fMono}`;
+            ctx.fillText(String(n.f), cx2, cy2 + 0.5);
+          };
+          const escreverNome = (cx2, cy2, t) => { ctx.fillStyle = '#11131b'; ctx.font = fonteNome(t); ctx.fillText(nome, cx2, cy2); };
+          if (n.f && nome) {
+            let rr = r, tn = tamNome;
+            if (alt < tn + 2 * rr + 6) { rr = Math.max(6, Math.min(rr, (alt - tn - 6) / 2)); if (alt < tn + 2 * rr + 6) tn = Math.max(7, alt - 2 * rr - 6); }
+            ctx.font = fonteNome(tn); const lw = ctx.measureText(nome).width;
+            if (alt >= tn + 2 * rr + 6 || ww < lw + 2 * rr + 6) {
+              const cy = base - rr - 3; circulo(cx, cy, rr);
+              escreverNome(cx, Math.max(cy - rr - 2 - tn / 2 - 1, tn / 2 + 1), tn);
+            } else {
+              // lado a lado: nome à esquerda, dedo à direita
+              const rr2 = Math.min(r, (alt - 4) / 2), cy = topo + alt / 2;
+              ctx.textAlign = 'left'; escreverNome(x + 3, cy + 0.5, tamNome); ctx.textAlign = 'center';
+              circulo(x + ww - rr2 - 2, cy, rr2);
+            }
+          } else if (n.f && alt >= 2 * Math.min(r, 6.5) + 4) {
+            r = Math.min(r, (alt - 4) / 2); circulo(cx, base - r - 3, r);
+          } else if (nome && tamNome >= 7) {
+            escreverNome(cx, topo + alt / 2 + 0.5, tamNome);
           }
           if (din && alt > 64) { ctx.font = `italic 700 ${clamp(ww * 0.4, 10, 13)}px Georgia, serif`; ctx.fillStyle = '#11131b'; ctx.globalAlpha = 0.75; ctx.fillText(dinamicaDe(n.v)[1], cx, topo + 14); }
         }
