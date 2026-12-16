@@ -464,6 +464,12 @@ textarea {
 .oculto { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
 .importar { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; display: grid; gap: 12px; }
 .importar label.btn { cursor: pointer; }
+.fila-video .pedidos { display: grid; gap: 8px; }
+.fila-video .pedido { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 10px; }
+.fila-video .pedido-info { display: grid; gap: 2px; min-width: 0; }
+.fila-video .pedido-info a { font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 46ch; }
+.fila-video .estado { font-size: .85rem; color: var(--muted); }
+.fila-video .pedido[data-estado="erro"] .estado { color: var(--bad); }
 .form-musica { display: grid; gap: 16px; border-top: 1px solid var(--line); padding-top: 16px; }
 .form-musica .grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 20px; align-items: start; }
 .form-musica .campo { display: grid; gap: 6px; align-items: start; }
@@ -609,12 +615,12 @@ body.guiado .tempo-dia { display: none; }
   </div>
 </main>
 
-<script src="vendor/vexflow.js?v=202611301147"></script>
-<script src="partitura.js?v=202611301147"></script>
-<script src="vendor/supabase.js?v=202611301147"></script>
-<script src="config.js?v=202611301147"></script>
-<script src="dados.js?v=202611301147"></script>
-<script src="app.js?v=202611301147"></script>
+<script src="vendor/vexflow.js?v=202612160049"></script>
+<script src="partitura.js?v=202612160049"></script>
+<script src="vendor/supabase.js?v=202612160049"></script>
+<script src="config.js?v=202612160049"></script>
+<script src="dados.js?v=202612160049"></script>
+<script src="app.js?v=202612160049"></script>
 
 </body>
 </html>

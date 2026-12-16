@@ -178,6 +178,7 @@
         }
       });
       if (musicasSemDuplicadas(estado.musicas).length !== estado.musicas.length) { estado.musicas = musicasSemDuplicadas(estado.musicas); salvar(); }
+      if (concluirPedidos()) mudou = true;
       const pend = estado.musicas.filter(x => x.sync === false);
       if (pend.length) {
         const linhas = musicasSemDuplicadas(pend).map(x => { const d = Object.assign({}, x); delete d.sync; return { user_id: uid, id: x.id, titulo: x.titulo, dados: d, removida: !!x.removida, atualizado_em: x.atualizado_em }; });
@@ -2479,8 +2480,29 @@
   const NOMES_BEMOL = ['Dó', 'Ré♭', 'Ré', 'Mi♭', 'Mi', 'Fá', 'Sol♭', 'Sol', 'Lá♭', 'Lá', 'Si♭', 'Si'];
   const LETRAS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'], LETRAS_BEMOL = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
   const novoId = () => 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const musicasVisiveis = () => estado.musicas.filter(m => !m.removida);
-  const acharMusica = id => estado.musicas.find(m => m.id === id && !m.removida);
+  const musicasVisiveis = () => estado.musicas.filter(m => !m.removida && m.midi);
+  const acharMusica = id => estado.musicas.find(m => m.id === id && !m.removida && m.midi);
+  // pedidos de vídeo: uma música ainda sem MIDI, com {pedido: {url, estado}}; o Mac atende a fila e devolve o MIDI
+  const pedidosVisiveis = () => estado.musicas.filter(m => !m.removida && !m.midi && m.pedido);
+  const URL_VIDEO = /^(https?:\/\/)?((www|m|music)\.)?(youtube\.com\/(watch\?.*v=|shorts\/|live\/)|youtu\.be\/)[\w-]{6,}/i;
+  function concluirPedidos() {
+    let n = 0;
+    for (const m of estado.musicas) {
+      const p = m.pedido; if (!p || m.midi || m.removida || p.estado !== 'pronto' || !p.midi_b64) continue;
+      try {
+        const bin = Uint8Array.from(atob(p.midi_b64), c => c.charCodeAt(0));
+        const midi = lerMidi(bin.buffer, (p.titulo || m.titulo) + '.mid');
+        m.midi = midi; m.config = Object.assign(configPadrao(midi), { nivel: 'completo' });
+        m.titulo = p.titulo || midi.titulo || m.titulo;
+        p.estado = 'importado'; p.importado = new Date().toISOString();
+      } catch (e) {
+        p.estado = 'erro'; p.erro = 'O MIDI gerado não pôde ser lido: ' + ((e && e.message) || e);
+      }
+      delete p.midi_b64; m.atualizado_em = new Date().toISOString(); m.sync = false; n++;
+    }
+    if (n) { cachePlanos.clear(); salvar(); }
+    return n;
+  }
 
   function lerMidi(buf, nomeArquivo) {
     const d = new DataView(buf), tam = buf.byteLength;
@@ -2843,6 +2865,7 @@
         <p class="aviso" id="import-msg" aria-live="polite"></p>
         <div id="config-musica"></div>
       </div>
+      ${filaVideoHTML()}
       ${bibliotecaHTML()}
       ${lista.length ? `<div class="aula-cab"><span class="rotulo">Em estudo</span><h2>Suas músicas</h2></div><div class="musicas">${lista.map(m => {
         const { feitas, total, prox, pl } = progressoMusica(m);
@@ -2860,7 +2883,7 @@
       }).join('')}</div>` : `<p class="suave">Nenhuma música ainda. Importe um arquivo .mid para começar.${Nuvem.logado ? '' : ' Se você já importou em outro aparelho, entre na sua conta na aba Progresso para trazer as músicas.'}</p>`}
     </div>`;
     const msg = $('#import-msg');
-    ligarBiblioteca(el, msg);
+    ligarBiblioteca(el, msg); ligarFilaVideo(el);
     $('#arquivo-midi').addEventListener('change', async ev => {
       const arq = ev.target.files && ev.target.files[0]; if (!arq) return;
       msg.textContent = 'Lendo o arquivo…';
@@ -2881,6 +2904,50 @@
       const m = acharMusica(b.dataset.remover); if (!m) return;
       m.removida = true; salvarMusica(m); renderMusicas();
     });
+  }
+
+  // tutorial do YouTube: o site guarda o pedido na conta; o Mac lê as teclas do vídeo e devolve o MIDI
+  const ROTULO_PEDIDO = { fila: 'Na fila: esperando o Mac ler o vídeo', processando: 'O Mac está lendo o vídeo…', pronto: 'Pronto: importando…' };
+  function filaVideoHTML() {
+    const pedidos = pedidosVisiveis();
+    const logado = Nuvem.logado;
+    return `<div class="importar fila-video">
+      <div><span class="rotulo">Do YouTube</span><h2 style="margin:4px 0 0">Tutorial em vídeo</h2></div>
+      <p class="texto suave">Cole o link de um tutorial com o teclado na tela (teclas acesas, estilo Synthesia). O Mac baixa o vídeo, lê as teclas, separa as mãos pela cor e a música aparece aqui, na sua conta, com partitura e plano de estudo.</p>
+      <form id="form-video" class="linha-botoes">
+        <input class="entrada" id="video-url" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…" required style="flex:1;min-width:240px" ${logado ? '' : 'disabled'}>
+        <button class="btn primario" type="submit" ${logado ? '' : 'disabled'}>Enviar para a fila</button>
+      </form>
+      <p class="aviso" id="video-msg" aria-live="polite">${logado ? 'O vídeo é lido no seu Mac, que precisa estar ligado. Leva uns 20 segundos depois que ele vê o pedido.' : 'Entre na sua conta na aba Progresso: a fila fica na nuvem, e é nela que o Mac procura os pedidos.'}</p>
+      ${pedidos.length ? `<div class="pedidos">${pedidos.map(m => { const p = m.pedido; return `<div class="pedido" data-pedido="${esc(m.id)}" data-estado="${esc(p.estado)}">
+        <div class="pedido-info"><b>${esc(m.titulo)}</b><a class="suave" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.url.replace(/^https?:\/\/(www\.)?/, ''))}</a>
+          <span class="estado">${p.estado === 'erro' ? 'Não deu: ' + esc(p.erro || 'erro ao ler o vídeo') : esc(ROTULO_PEDIDO[p.estado] || p.estado)}</span></div>
+        <div class="linha-botoes">${p.estado === 'erro' ? `<button class="btn" type="button" data-refazer="${esc(m.id)}">Tentar de novo</button>` : ''}<button class="btn" type="button" data-remover-pedido="${esc(m.id)}">Remover</button></div>
+      </div>`; }).join('')}</div>` : ''}
+    </div>`;
+  }
+  let filaTimer = null;
+  function ligarFilaVideo(el) {
+    const form = $('#form-video', el), msg = $('#video-msg', el);
+    if (!form) return;
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const url = $('#video-url', el).value.trim();
+      if (!URL_VIDEO.test(url)) { msg.textContent = 'Isso não parece um link do YouTube. Cole o endereço do vídeo (youtube.com/watch?v=… ou youtu.be/…).'; return; }
+      const m = { id: novoId(), titulo: 'Vídeo do YouTube', criada: new Date().toISOString(), atualizado_em: '', removida: false, pedido: { url, estado: 'fila', criado: new Date().toISOString() } };
+      salvarMusica(m); renderMusicas();
+    });
+    el.addEventListener('click', e => {
+      const r = e.target.closest('[data-refazer]'), x = e.target.closest('[data-remover-pedido]');
+      const m = r ? estado.musicas.find(k => k.id === r.dataset.refazer) : x ? estado.musicas.find(k => k.id === x.dataset.removerPedido) : null;
+      if (!m) return;
+      if (r) { m.pedido.estado = 'fila'; delete m.pedido.erro; } else m.removida = true;
+      salvarMusica(m); renderMusicas();
+    });
+    // enquanto há pedido esperando, confere a nuvem de tempos em tempos
+    clearTimeout(filaTimer);
+    if (Nuvem.logado && pedidosVisiveis().some(m => ['fila', 'processando', 'pronto'].includes(m.pedido.estado)))
+      filaTimer = setTimeout(() => { if (location.hash === '#musicas' && !document.hidden) Nuvem.sincronizar(); }, 15000);
   }
 
   const etapaEscolhida = new Map();
@@ -3774,7 +3841,7 @@
   }
 
   /* ------------------------------------------------------------ início */
-  window.__curso = { avaliar, Midi, Nuvem, estado, lerMidi, planoMusica, configPadrao, aulaDaEtapa, abrirPeca, statusAula, Guia, Jornada, provaDe, provaPassada, marcarItemProva, Ouvido, Som, Voz, get player() { return playerAtual; } };
+  window.__curso = { avaliar, Midi, Nuvem, estado, lerMidi, planoMusica, configPadrao, concluirPedidos, aulaDaEtapa, abrirPeca, statusAula, Guia, Jornada, provaDe, provaPassada, marcarItemProva, Ouvido, Som, Voz, get player() { return playerAtual; } };
   if ('speechSynthesis' in window) { try { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => {}; } catch (e) { /* nada */ } }
   if ('serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* nada */ } }
   const sair = $('#guiado-sair'); if (sair) sair.addEventListener('click', () => { Fluxo.parar(); if (playerAtual && playerAtual.tocando) playerAtual.parar(); rolar($('.topo'), 'start'); });

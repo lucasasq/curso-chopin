@@ -1,7 +1,7 @@
 /* Curso Chopin — service worker: deixa o curso abrir sem internet depois da primeira visita.
-   Rede primeiro (para pegar atualizações); se faltar rede, usa a cópia guardada. Versão: 202611301147 */
-const CACHE = 'curso-chopin-202611301147';
-const ESSENCIAIS = ['./', 'index.html', 'app.js?v=202611301147', 'dados.js?v=202611301147', 'config.js?v=202611301147', 'partitura.js?v=202611301147', 'vendor/vexflow.js?v=202611301147', 'vendor/supabase.js?v=202611301147', 'manifest.webmanifest'];
+   Rede primeiro (para pegar atualizações); se faltar rede, usa a cópia guardada. Versão: 202612160049 */
+const CACHE = 'curso-chopin-202612160049';
+const ESSENCIAIS = ['./', 'index.html', 'app.js?v=202612160049', 'dados.js?v=202612160049', 'config.js?v=202612160049', 'partitura.js?v=202612160049', 'vendor/vexflow.js?v=202612160049', 'vendor/supabase.js?v=202612160049', 'manifest.webmanifest'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ESSENCIAIS).catch(() => {})).then(() => self.skipWaiting()));
 });
